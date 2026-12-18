@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>浏览器画面 · DSWeb</title>
+<style>
+  :root{ --bg:#0f1115; --panel:#171a21; --line:#2a2f3a; --txt:#e6e9ef;
+         --dim:#8b93a7; --accent:#4f8cff; --warn:#e0a83c; --ok:#3fbf7f; }
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0}
+  body{background:var(--bg);color:var(--txt);display:flex;flex-direction:column;
+       font:14px/1.5 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;overflow:hidden}
+
+  header{display:flex;align-items:center;gap:10px;padding:9px 14px;
+         border-bottom:1px solid var(--line);background:var(--panel);flex:0 0 auto;flex-wrap:wrap}
+  h1{font-size:14px;margin:0;font-weight:600;white-space:nowrap}
+  .dot{width:8px;height:8px;border-radius:50%;background:var(--dim);flex:0 0 auto;transition:background .2s}
+  .dot.ok{background:var(--ok)}
+  .dot.bad{background:#e05555}
+  .spacer{flex:1}
+  .meta{color:var(--dim);font-size:12px;white-space:nowrap}
+  select,button,input{background:#222734;color:var(--txt);border:1px solid var(--line);
+         border-radius:6px;padding:5px 10px;font:inherit;font-size:12px}
+  button{cursor:pointer}
+  button:hover{border-color:var(--accent)}
+  button:active{transform:translateY(1px)}
+  button.on{border-color:var(--accent);background:#1d2a44}
+  select{max-width:230px}
+
+  .stage{flex:1;min-height:0;position:relative;background:#000;overflow:auto;
+         display:flex;align-items:flex-start;justify-content:center;padding:8px}
+  .wrap{position:relative;line-height:0;flex:0 0 auto}
+  .wrap img{display:block;max-width:100%;height:auto;image-rendering:auto;
+            cursor:crosshair;background:#000;border-radius:2px}
+  .wrap.idle img{opacity:.45}
+  .loading{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
+           color:var(--dim);font-size:13px;pointer-events:none;line-height:1.5;text-align:center}
+
+  .foot{flex:0 0 auto;border-top:1px solid var(--line);background:var(--panel);
+        padding:8px 14px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .foot input[type=text]{flex:1;min-width:160px}
+  .k{font-size:11px;color:var(--dim)}
+
+  .hint{padding:16px 18px;color:var(--dim);font-size:13px;line-height:1.75}
+  .hint code{background:#222734;padding:1px 5px;border-radius:4px;color:#c9d3e6}
+</style>
+</head>
+<body>
+<header>
+  <span class="dot" id="dot"></span>
+  <h1>浏览器画面</h1>
+  <select id="pageSel" title="选择要看哪个标签页"></select>
+  <span class="meta" id="meta">连接中…</span>
+  <span class="spacer"></span>
+  <button id="btnLive" class="on" title="自动刷新画面">实时</button>
+  <button id="btnShot" title="抓一张">刷新</button>
+  <button id="btnReload" title="重新加载网页">重载</button>
+  <button onclick="location.href='./'">返回面板</button>
+</header>
+
+<div class="stage" id="stage">
+  <div class="wrap" id="wrap">
+    <img id="shot" alt="浏览器画面">
+    <div class="loading" id="loading">正在抓取画面…</div>
+  </div>
+</div>
+
+<div class="foot">
+  <input type="text" id="txt" placeholder="点一下画面聚焦，然后在这里输入文字发给页面…" autocomplete="off">
+  <button id="btnSend">发送文本</button>
+  <button data-key="Enter" title="回车">Enter</button>
+  <button data-key="Backspace" title="退格">⌫</button>
+  <button data-key="Tab">Tab</button>
+  <button data-key="Escape">Esc</button>
+  <span class="k" id="fps"></span>
+</div>
+
+<script>
+/* ────────────────────────────────────────────────────────────────
+ * 这条链路和 noVNC 完全不同：
+ *   不搬 X11 桌面，而是直接向 Chromium 要「它自己渲染出来的那一帧」。
+ *   所以文字是原生的（不是被 VNC 量化过的），滚动/点击也不会有拖影。
+ * ──────────────────────────────────────────────────────────────── */
+
+/* 页面可能挂在 /browser（内网直连）或 /dsweb/browser（Funnel 前缀），
+ * 所以 API 基址从当前路径推导，不写死。 */
+var API = location.pathname.replace(/\/+$/, '') + '/api';
+var img = document.getElementById('shot');
+var wrap = document.getElementById('wrap');
+var loading = document.getElementById('loading');
+var dot = document.getElementById('dot');
+var meta = document.getElementById('meta');
+var pageSel = document.getElementById('pageSel');
+var btnLive = document.getElementById('btnLive');
+
+var live = true;          // 是否自动刷新
+var busy = false;         // 在途保护
+var pageW = 1280;         // 页面 CSS 宽度（由 /info 提供）
+var pageH = 900;
+var curUrl = '';
+var lastTs = 0;
+var shotCount = 0;
+
+function jpost(path, body) {
+  return fetch(API + path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body || {})
+  }).then(function (r) { return r.json().catch(function () { return {}; }); });
+}
+
+function jget(path) {
+  return fetch(API + path, { cache: 'no-store' }).then(function (r) {
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return r.json();
+  });
+}
+
+/* 抓一帧。用 cache-busting，否则浏览器会复用旧图。 */
+function grab() {
+  if (busy) return;
+  busy = true;
+  var t0 = Date.now();
+  var im = new Image();
+  im.onload = function () {
+    img.src = im.src;
+    loading.style.display = 'none';
+    wrap.classList.remove('idle');
+    dot.className = 'dot ok';
+    busy = false;
+    lastTs = Date.now() - t0;
+    shotCount++;
+    var since = Math.round((Date.now() - t0));
+    meta.textContent = pageW + '×' + pageH + ' · ' + since + 'ms';
+    if (shotCount % 5 === 0) refreshPages(true);
+  };
+  im.onerror = function () {
+    busy = false;
+    dot.className = 'dot bad';
+    loading.style.display = 'flex';
+    loading.textContent = '抓不到画面：Chromium 可能没开或页面已关闭';
+    meta.textContent = '连接失败';
+  };
+  im.src = API + '/shot?t=' + Date.now();
+}
+
+/* 自适应轮询：上一帧越快，间隔越短（下限 450ms），避免把 CPU 吃满。 */
+function loop() {
+  if (live && !document.hidden) grab();
+  var gap = Math.max(450, Math.min(1500, (lastTs || 300) * 1.6));
+  setTimeout(loop, gap);
+}
+
+function refreshPages(quiet) {
+  return jget('/pages').then(function (d) {
+    if (!d.ok) return;
+    var keep = pageSel.value;
+    pageSel.innerHTML = '';
+    (d.pages || []).forEach(function (p) {
+      var o = document.createElement('option');
+      o.value = p.id;
+      o.textContent = (p.title || p.url || '未命名').slice(0, 42);
+      if (p.id === d.current) o.selected = true;
+      pageSel.appendChild(o);
+    });
+    if (keep && !d.pages.some(function (p) { return p.id === keep; })) {
+      // 原页面没了，保持当前即可
+    }
+    if (!quiet) jget('/info').then(function (i) {
+      if (i && i.ok) {
+        pageW = i.w || pageW; pageH = i.h || pageH;
+        if (i.url) curUrl = i.url;
+      }
+    }).catch(function () {});
+  }).catch(function () {});
+}
+
+/* ── 点击：把「显示坐标」换算回「页面坐标」 ── */
+wrap.addEventListener('click', function (ev) {
+  if (ev.target !== img) return;
+  var rect = img.getBoundingClientRect();
+  if (!rect.width || !rect.height) return;
+  var x = Math.round((ev.clientX - rect.left) * pageW / rect.width);
+  var y = Math.round((ev.clientY - rect.top) * pageH / rect.height);
+  jpost('/click', { x: x, y: y }).then(function () {
+    // 点完立刻补两帧，让反馈快一点
+    setTimeout(grab, 120);
+    setTimeout(grab, 420);
+  });
+});
+
+/* 滚轮：直接转发 deltaY */
+var wheelLock = 0;
+wrap.addEventListener('wheel', function (ev) {
+  if (ev.target !== img) return;
+  ev.preventDefault();
+  var now = Date.now();
+  if (now - wheelLock < 60) return;
+  wheelLock = now;
+  var rect = img.getBoundingClientRect();
+  var x = Math.round((ev.clientX - rect.left) * pageW / rect.width);
+  var y = Math.round((ev.clientY - rect.top) * pageH / rect.height);
+  jpost('/scroll', { x: x, y: y, dy: Math.round(ev.deltaY), dx: Math.round(ev.deltaX) });
+  setTimeout(grab, 150);
+}, { passive: false });
+
+/* ── 文本与按键 ── */
+function sendText() {
+  var el = document.getElementById('txt');
+  var t = el.value;
+  if (!t) return;
+  jpost('/type', { text: t }).then(function () {
+    el.value = '';
+    setTimeout(grab, 120);
+  });
+}
+
+document.getElementById('btnSend').onclick = sendText;
+document.getElementById('txt').addEventListener('keydown', function (e) {
+  if (e.key === 'Enter') { e.preventDefault(); sendText(); }
+});
+
+Array.prototype.forEach.call(document.querySelectorAll('button[data-key]'), function (b) {
+  b.onclick = function () {
+    jpost('/key', { key: b.getAttribute('data-key') }).then(function () {
+      setTimeout(grab, 120);
+    });
+  };
+});
+
+/* ── 顶栏按钮 ── */
+btnLive.onclick = function () {
+  live = !live;
+  btnLive.className = live ? 'on' : '';
+  if (live) grab();
+};
+document.getElementById('btnShot').onclick = function () { grab(); };
+document.getElementById('btnReload').onclick = function () {
+  loading.style.display = 'flex';
+  loading.textContent = '正在重新加载网页…';
+  jpost('/reload', {}).then(function () {
+    setTimeout(grab, 900);
+    setTimeout(grab, 2200);
+  });
+};
+pageSel.onchange = function () {
+  jpost('/select', { id: pageSel.value }).then(function () {
+    setTimeout(grab, 150);
+  });
+};
+
+/* 页面切到后台就停，回来立刻刷一帧 */
+document.addEventListener('visibilitychange', function () {
+  if (!document.hidden) grab();
+});
+
+/* 启动 */
+refreshPages(false).then(function () { grab(); });
+loop();
+</script>
+</body>
+</html>

@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>DeepSeek 登录管理 · DSWeb Gateway</title>
+  <style>
+    :root { color-scheme: dark; font-family: Inter, "Microsoft YaHei", system-ui, sans-serif; background:#101318; color:#eef2f7; }
+    * { box-sizing:border-box; }
+    body { margin:0; min-height:100vh; display:grid; place-items:center; padding:24px; }
+    main { width:min(100%,520px); border:1px solid #303844; border-radius:18px; padding:28px; background:linear-gradient(145deg,#1a2029,#151a22); box-shadow:0 24px 70px #0007; }
+    .eyebrow { color:#8ea4c3; font-size:12px; letter-spacing:.12em; text-transform:uppercase; }
+    h1 { margin:8px 0 8px; font-size:24px; }
+    p { color:#aab5c4; line-height:1.65; font-size:13px; }
+    label { display:block; margin:18px 0 7px; font-size:13px; font-weight:650; }
+    input { width:100%; padding:12px 13px; border:1px solid #3b4655; border-radius:10px; background:#0e131a; color:#fff; font:inherit; outline:none; }
+    input:focus { border-color:#6b9df5; box-shadow:0 0 0 3px #3979ef22; }
+    .actions { display:flex; gap:10px; margin-top:20px; }
+    button { border:0; border-radius:10px; padding:11px 15px; color:white; background:#326ee6; font-weight:700; cursor:pointer; }
+    button.secondary { background:#303a48; }
+    button.danger { background:#63343b; }
+    button:disabled { opacity:.55; cursor:wait; }
+    #status { min-height:22px; margin-top:14px; color:#8ee0b3; font-size:13px; }
+    .state { display:inline-flex; align-items:center; gap:8px; margin:12px 0 2px; padding:7px 10px; border-radius:999px; background:#202b38; color:#c2d2e7; font-size:12px; }
+    .dot { width:7px; height:7px; border-radius:50%; background:#8c9bad; }
+    .dot.on { background:#4bd28b; box-shadow:0 0 12px #4bd28b88; }
+    .note { border-top:1px solid #303844; margin-top:22px; padding-top:16px; font-size:12px; }
+    a { color:#91b7ff; text-decoration:none; }
+  </style>
+</head>
+<body>
+<main>
+  <div class="eyebrow">DSWEB GATEWAY · ACCOUNT</div>
+  <h1>DeepSeek 自动登录</h1>
+  <p>只在网关确认 DeepSeek 登录状态失效时尝试重新登录。不会定时刷新网页，也不会提前登录。</p>
+  <div class="state"><span class="dot" id="dot"></span><span id="savedState">正在读取凭据状态…</span></div>
+  <form id="credentialsForm">
+    <label for="account">DeepSeek 账号</label>
+    <input id="account" name="account" type="text" autocomplete="username" maxlength="256" placeholder="邮箱或手机号" required>
+    <label for="password">DeepSeek 密码</label>
+    <input id="password" name="password" type="password" autocomplete="new-password" maxlength="1024" placeholder="输入密码" required>
+    <div class="actions">
+      <button id="save" type="submit">加密保存</button>
+      <button id="clear" class="danger" type="button">清除凭据</button>
+    </div>
+  </form>
+  <div id="status" role="status"></div>
+  <div class="note">
+    <p><strong>安全说明</strong><br>账号密码由 Windows DPAPI 按当前 Windows 用户加密，密文保存在网关本地运行目录，不会上传。其他 Windows 用户通常无法解密。请勿把网关目录或 Windows 账户交给不可信人员。</p>
+    <p>遇到 hCaptcha、短信、扫码或风控验证时，自动登录会停止，需要你手动完成。<a href="/login">打开浏览器手动登录</a> · <a href="/accounts">多账号轮换</a> · <a href="/login-status" target="_blank">查看登录状态</a></p>
+  </div>
+</main>
+<script>
+const statusEl = document.getElementById('status');
+const savedState = document.getElementById('savedState');
+const dot = document.getElementById('dot');
+const saveButton = document.getElementById('save');
+async function refreshStatus() {
+  try {
+    const response = await fetch('/login-credentials/status');
+    const data = await response.json();
+    const configured = !!(data.ok && data.configured);
+    savedState.textContent = configured ? '自动登录凭据已加密保存' : '尚未设置自动登录凭据';
+    dot.classList.toggle('on', configured);
+  } catch {
+    savedState.textContent = '暂时无法读取凭据状态';
+    dot.classList.remove('on');
+  }
+}
+document.getElementById('credentialsForm').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  saveButton.disabled = true;
+  statusEl.textContent = '正在使用 Windows DPAPI 加密保存…';
+  try {
+    const response = await fetch('/login-credentials', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        account: document.getElementById('account').value,
+        password: document.getElementById('password').value
+      })
+    });
+    const data = await response.json();
+    if (!response.ok || !data.ok) throw new Error(data.error || '保存失败');
+    document.getElementById('password').value = '';
+    statusEl.textContent = '保存成功。下一次检测到登录失效时，网关会自动尝试登录。';
+    await refreshStatus();
+  } catch (error) {
+    statusEl.textContent = '保存失败：' + error.message;
+  } finally {
+    saveButton.disabled = false;
+  }
+});
+document.getElementById('clear').addEventListener('click', async () => {
+  if (!confirm('确定清除本机保存的 DeepSeek 登录凭据吗？')) return;
+  try {
+    const response = await fetch('/login-credentials/clear', { method: 'POST' });
+    const data = await response.json();
+    if (!response.ok || !data.ok) throw new Error(data.error || '清除失败');
+    document.getElementById('account').value = '';
+    document.getElementById('password').value = '';
+    statusEl.textContent = '已清除本机凭据。';
+    await refreshStatus();
+  } catch (error) {
+    statusEl.textContent = '清除失败：' + error.message;
+  }
+});
+refreshStatus();
+</script>
+</body>
+</html>

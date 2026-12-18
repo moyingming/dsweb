@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>DSWeb 账号管理</title>
+<style>
+:root{color-scheme:dark light;font:15px system-ui,"Microsoft YaHei",sans-serif}body{max-width:850px;margin:40px auto;padding:0 20px}h1{font-size:26px}p{line-height:1.65}section{border:1px solid GrayText;border-radius:10px;padding:16px;margin:16px 0}form,.actions{display:flex;flex-wrap:wrap;gap:8px}button,input:not([type=checkbox]){font:inherit;padding:7px 10px}button{cursor:pointer}button:disabled{cursor:default}ol{padding-left:22px}li{padding:14px 0;border-bottom:1px solid GrayText}li:last-child{border-bottom:0}li p{margin:0 0 6px}#setup[hidden]{display:none}
+</style>
+<main>
+<h1>账号管理</h1>
+<p id="summary">正在读取账号…</p>
+<section>
+<form id="form">
+<label>账号标识 <input id="name" maxlength="64" pattern="[a-zA-Z0-9_\-]+" required></label>
+<label>显示名称 <input id="label" maxlength="80"></label>
+<button>保存账号</button>
+</form>
+<p><label><input type="checkbox" id="failover"> 登录过期时自动接续</label> <button id="refresh" type="button">刷新</button></p>
+<div id="setup" hidden>
+<p id="setupText"></p>
+<button id="finish" type="button">确认登录</button>
+<button id="cancel" type="button">结束登录</button>
+</div>
+<p id="message" role="status"></p>
+</section>
+<ol id="accounts"></ol>
+</main>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const statusText = { signed_in: '已登录', login_required: '需登录', verification_required: '待验证', unknown: '未确认' };
+let view, busy = false;
+async function request(route, body) {
+  if (busy) return;
+  busy = true;
+  document.querySelectorAll('button, input').forEach(node => node.disabled = true);
+  try {
+    const response = await fetch('/accounts/' + route, body ? {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-DSWeb-Accounts': 'local' }, body: JSON.stringify(body),
+    } : { cache: 'no-store' });
+    const data = await response.json();
+    if (!response.ok || !data.ok) throw new Error(data.error?.message || data.error || '操作失败。');
+    if (data.browserProfile && !data.setup) {
+      const live = await fetch('/login-status', { cache:'no-store' }).then(r=>r.json()).catch(()=>null);
+      if (live?.ok && Object.hasOwn(statusText,live.status)) data.browserStatus = live.status;
+    }
+    view = data;
+    $('message').textContent = data.loginStatus ? statusText[data.loginStatus] : data.busy ? '网关正在处理请求。' : '';
+    return true;
+  } catch (error) { $('message').textContent = error.message; }
+  finally { busy = false; render(); }
+}
+function render() {
+  document.querySelectorAll('button, input').forEach(node => node.disabled = !!view?.busy);
+  $('refresh').disabled = false;
+  if (!view) return;
+  $('summary').textContent = '当前账号 ' + (view.accounts.find(item => item.name === view.activeProfile)?.label || view.activeProfile)
+    + ' · ' + view.accounts.length + ' / ' + view.maxAccounts + ' 个账号';
+  $('failover').checked = view.failover;
+  $('setup').hidden = !view.setup;
+  $('setupText').textContent = view.setup ? '请在专用浏览器完成 ' + view.setup + ' 的登录，成功后会自动确认。' : '';
+  $('accounts').replaceChildren();
+  view.accounts.forEach(account => {
+    const row = document.createElement('li');
+    const details = document.createElement('p');
+    const current = account.name === view.activeProfile;
+    const live = view.browserProfile === account.name && view.browserStatus;
+    details.textContent = account.label + ' · ' + (current ? '当前' : '备用') + ' · ' + (live ? statusText[live] + '（当前网页）' : statusText[account.status] + '（上次确认）');
+    row.append(details);
+    const actions = document.createElement('div');
+    actions.className = 'actions';
+    const button = (text, callback, disabled = false) => {
+      const node = document.createElement('button');
+      node.type = 'button';
+      node.textContent = text;
+      node.disabled = view.busy || disabled;
+      node.onclick = callback;
+      actions.append(node);
+    };
+    const configure = action => request('configure', { action, name: account.name });
+    button('打开登录', () => request('login', { name: account.name }), !!view.setup && view.setup !== account.name);
+    if (!current) {
+      button('设为当前', () => configure('activate'), !!view.setup || account.status !== 'signed_in');
+      button('移到队尾', () => configure('defer'));
+      if (account.name !== 'default') button('移除', () => { if (confirm('从清单移除？浏览器资料会保留。')) configure('remove'); }, !!view.setup);
+    }
+    row.append(actions);
+    $('accounts').append(row);
+  });
+}
+$('form').onsubmit = async event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  if (await request('configure', { action: 'upsert', name: $('name').value, label: $('label').value })) form.reset();
+};
+$('refresh').onclick = () => request('list');
+$('failover').onchange = () => request('configure', { action: 'failover', enabled: $('failover').checked });
+$('finish').onclick = () => request('finish', {});
+$('cancel').onclick = () => request('finish', { cancel: true });
+setInterval(() => {
+  if (!busy && !document.hidden && (view?.setup || (view?.browserProfile && !document.activeElement?.matches('input,button')))) request('list');
+}, 4000);
+request('list');
+</script>
+</html>
+

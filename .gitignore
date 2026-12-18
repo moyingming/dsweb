@@ -1,0 +1,13 @@
+node_modules/
+profiles/
+runtime*/
+*.env
+*.log
+*.bak*
+accounts.json
+conversation-map.json
+send-protection.json
+send-gap.json
+router-bot-bindings.json
+__pycache__/
+*.pyc

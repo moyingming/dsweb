@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DSWeb 管理面板</title>
+<style>
+  :root{
+    --bg:#0f1115; --panel:#171a21; --panel2:#1e222b; --line:#2a2f3a;
+    --txt:#e6e9ef; --dim:#8b93a7; --accent:#4f8cff;
+    --ok:#3fbf7f; --warn:#e0a83c; --err:#e05a5a;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0;background:var(--bg);color:var(--txt);
+    font:14px/1.6 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;
+    padding:20px;
+  }
+  .wrap{max-width:1080px;margin:0 auto}
+  header{display:flex;align-items:center;gap:12px;margin-bottom:18px;flex-wrap:wrap}
+  h1{font-size:18px;margin:0;font-weight:600;letter-spacing:.3px}
+  .dot{width:9px;height:9px;border-radius:50%;background:var(--dim);flex:0 0 auto}
+  .dot.ok{background:var(--ok);box-shadow:0 0 8px rgba(63,191,127,.7)}
+  .dot.err{background:var(--err);box-shadow:0 0 8px rgba(224,90,90,.7)}
+  .spacer{flex:1}
+  .meta{color:var(--dim);font-size:12px}
+  .grid{display:grid;gap:14px}
+  @media(min-width:820px){ .g2{grid-template-columns:1fr 1fr} }
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px}
+  .card h2{font-size:13px;margin:0 0 12px;color:var(--dim);font-weight:600;
+           text-transform:uppercase;letter-spacing:.8px}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  td{padding:7px 0;border-bottom:1px solid var(--line);vertical-align:middle}
+  tr:last-child td{border-bottom:none}
+  td.k{color:var(--dim);width:42%}
+  .pill{display:inline-block;padding:1px 8px;border-radius:99px;font-size:11px;
+        border:1px solid var(--line);background:var(--panel2)}
+  .pill.ok{color:var(--ok);border-color:rgba(63,191,127,.45)}
+  .pill.err{color:var(--err);border-color:rgba(224,90,90,.45)}
+  .pill.warn{color:var(--warn);border-color:rgba(224,168,60,.45)}
+  .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  input[type=text],input[type=number],textarea{
+    background:var(--panel2);border:1px solid var(--line);color:var(--txt);
+    border-radius:7px;padding:7px 10px;font:inherit;font-size:13px;outline:none;width:100%
+  }
+  input:focus,textarea:focus{border-color:var(--accent)}
+  button{
+    background:var(--accent);color:#fff;border:none;border-radius:7px;
+    padding:7px 14px;font:inherit;font-size:13px;cursor:pointer;white-space:nowrap
+  }
+  button:hover{filter:brightness(1.1)}
+  button.ghost{background:var(--panel2);border:1px solid var(--line);color:var(--txt)}
+  button:disabled{opacity:.5;cursor:default}
+  .log{
+    background:#0b0d11;border:1px solid var(--line);border-radius:8px;
+    padding:10px;font:12px/1.55 ui-monospace,Menlo,Consolas,monospace;
+    color:#b8c0d0;max-height:320px;overflow:auto;white-space:pre-wrap;
+    word-break:break-all;margin:0
+  }
+  .out{
+    background:var(--panel2);border:1px solid var(--line);border-radius:8px;
+    padding:10px;font-size:13px;margin-top:10px;white-space:pre-wrap;word-break:break-word
+  }
+  .lbl{font-size:12px;color:var(--dim);margin-bottom:5px;display:block}
+  .field{margin-bottom:12px}
+  .hint{font-size:11.5px;color:var(--dim);margin-top:4px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <span class="dot" id="dot"></span>
+    <h1>DSWeb 管理面板</h1>
+    <span class="pill" id="hostPill">—</span>
+    <span class="spacer"></span>
+    <span class="meta" id="ts">加载中…</span>
+    <button class="ghost" onclick="loadAll()">刷新</button>
+  </header>
+
+  <div class="grid g2">
+    <div class="card">
+      <h2>服务状态</h2>
+      <table id="units"><tr><td class="k">加载中…</td><td></td></tr></table>
+      <div style="margin-top:12px" class="row">
+        <button class="ghost" onclick="restart('gateway')">重启网关</button>
+        <button class="ghost" onclick="restart('all')">重启全部</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>运行信息</h2>
+      <table>
+        <tr><td class="k">监听端口 5688</td><td id="portUp">—</td></tr>
+        <tr><td class="k">Chromium 进程</td><td id="chrome">—</td></tr>
+        <tr><td class="k">登录状态</td><td id="login">—</td></tr>
+        <tr><td class="k">可用模型</td><td id="models">—</td></tr>
+      </table>
+      <div class="hint">
+        登录状态取自网关的 <code>/login-status</code>，该接口重启后会误报
+        needsLogin —— <b>以右侧「连通性测试」为准</b>。
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>连通性测试（真实请求）</h2>
+      <div class="field">
+        <label class="lbl">测试问题</label>
+        <input type="text" id="prompt" value="回复：好">
+      </div>
+      <div class="row">
+        <button id="btnTest" onclick="testChat()">发送测试</button>
+        <span class="meta" id="testHint">会真的消耗一次网页版额度</span>
+      </div>
+      <div class="out" id="testOut" style="display:none"></div>
+    </div>
+
+    <div class="card">
+      <h2>延迟参数</h2>
+      <div class="field">
+        <label class="lbl">完成稳定窗（ms，800~15000）</label>
+        <input type="number" id="completionMs" min="800" max="15000" step="100">
+        <div class="hint">内容停止变化多久算说完。调小更快，太小会截断。</div>
+      </div>
+      <div class="field">
+        <label class="lbl">待续等待（ms，0~60000）</label>
+        <input type="number" id="pendingMs" min="0" max="60000" step="500">
+        <div class="hint">回复结尾像「我会再核对」时额外等多久。0 = 不等。</div>
+      </div>
+      <div class="row">
+        <button onclick="saveConfig()">保存并重启网关</button>
+      </div>
+      <div class="out" id="cfgOut" style="display:none"></div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:14px">
+    <h2>DSWeb 会话与账号日志（最近 120 行）</h2>
+    <pre class="log" id="log">加载中…</pre>
+  </div>
+</div>
+
+<script>
+// 全部用相对路径：这样页面无论是挂在 / 还是 /dsweb/ 前缀下都能用
+var API = 'api/';
+var busy = false;
+
+function $(id){ return document.getElementById(id); }
+
+function pill(state){
+  var cls = state === 'active' ? 'ok' : (state === 'inactive' || state === 'failed') ? 'err' : 'warn';
+  return '<span class="pill ' + cls + '">' + state + '</span>';
+}
+
+function renderUnits(units){
+  var html = '';
+  units.forEach(function(u){
+    html += '<tr><td class="k">' + u.name + '</td><td>'
+      + pill(u.active)
+      + ' <span class="meta">' + (u.enabled === 'enabled' ? '开机自启' : u.enabled) + '</span>'
+      + ' <span class="meta">· ' + (u.memory_mb >= 0 ? u.memory_mb + ' MB' : '—') + '</span>'
+      + ' <span class="meta">· 重启 ' + u.restarts + ' 次</span>'
+      + '</td></tr>';
+  });
+  $('units').innerHTML = html;
+}
+
+function renderLogin(login){
+  var el = $('login');
+  if (!login || login.ok === false) { el.innerHTML = '<span class="pill err">查询失败</span>'; return; }
+  var l = login.login || {};
+  if (l.needsLogin) {
+    el.innerHTML = '<span class="pill warn">可能未登录</span> <span class="meta">（仅供参考）</span>';
+  } else {
+    el.innerHTML = '<span class="pill ok">已登录</span>';
+  }
+}
+
+async function loadStatus(){
+  var r = await fetch(API + 'status', { cache: 'no-store' });
+  if (r.status === 401) { throw new Error('401'); }
+  var d = await r.json();
+  renderUnits(d.units || []);
+  $('portUp').innerHTML = d.port_up ? '<span class="pill ok">在监听</span>' : '<span class="pill err">未监听</span>';
+  $('chrome').textContent = (d.chromium_procs || '0') + ' 个';
+  renderLogin(d.login);
+  $('models').textContent = (d.models && d.models.length) ? d.models.join('、') : '—';
+  if (d.config) {
+    if (document.activeElement !== $('completionMs')) $('completionMs').value = d.config.DS_WEB_COMPLETION_DELAY_MS || '';
+    if (document.activeElement !== $('pendingMs')) $('pendingMs').value = d.config.DS_WEB_PENDING_PLAN_DELAY_MS || '';
+  }
+  var gw = (d.units || []).filter(function(u){ return u.name === 'dsweb-gateway'; })[0];
+  var ok = gw && gw.active === 'active' && d.port_up;
+  $('dot').className = 'dot ' + (ok ? 'ok' : 'err');
+  $('ts').textContent = '更新于 ' + d.ts;
+}
+
+async function loadLog(){
+  var r = await fetch(API + 'logs?n=120', { cache: 'no-store' });
+  if (r.status === 401) return;
+  var d = await r.json();
+  var el = $('log');
+  el.textContent = d.log || '(空)';
+  el.scrollTop = el.scrollHeight;
+}
+
+async function loadAll(){
+  if (busy) return;
+  busy = true;
+  try { await loadStatus(); await loadLog(); }
+  catch (e) { $('ts').textContent = '刷新失败：' + e.message; $('dot').className = 'dot err'; }
+  finally { busy = false; }
+}
+
+async function testChat(){
+  var btn = $('btnTest'), out = $('testOut');
+  btn.disabled = true; btn.textContent = '测试中…';
+  out.style.display = 'block'; out.textContent = '请求已发出，热态约 6 秒，冷启动可能 15 秒…';
+  try {
+    var r = await fetch(API + 'test', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ prompt: $('prompt').value })
+    });
+    var d = await r.json();
+    if (d.ok) {
+      out.textContent = '耗时 ' + d.elapsed + ' 秒\n\n' + d.content;
+      $('login').innerHTML = '<span class="pill ok">已登录</span> <span class="meta">（由真实请求确认）</span>';
+    } else {
+      out.textContent = '失败（' + d.elapsed + ' 秒）\n' + (d.error || '未知错误');
+    }
+  } catch (e) {
+    out.textContent = '请求异常：' + e.message;
+  } finally {
+    btn.disabled = false; btn.textContent = '发送测试';
+  }
+}
+
+async function saveConfig(){
+  var out = $('cfgOut');
+  out.style.display = 'block'; out.textContent = '保存中，重启约需 20 秒…';
+  try {
+    var r = await fetch(API + 'config', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        completion_ms: parseInt($('completionMs').value, 10),
+        pending_ms: parseInt($('pendingMs').value, 10),
+        restart: true
+      })
+    });
+    var d = await r.json();
+    out.textContent = d.ok ? '已保存，网关已重启。' : ('保存失败：' + (d.error || ''));
+    if (d.ok) setTimeout(loadAll, 3000);
+  } catch (e) {
+    out.textContent = '保存异常：' + e.message;
+  }
+}
+
+async function restart(target){
+  if (!confirm(target === 'all' ? '重启全部三个单元？期间服务会中断约 30 秒。' : '重启网关？期间服务中断约 20 秒。')) return;
+  try {
+    var r = await fetch(API + 'restart', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ target: target })
+    });
+    var d = await r.json();
+    if (!d.ok) alert('重启失败：' + (d.detail || ''));
+    setTimeout(loadAll, 4000);
+  } catch (e) { alert('重启异常：' + e.message); }
+}
+
+// 先拿一次状态：401 时浏览器会弹登录框，登录后再继续
+loadAll();
+setInterval(function(){ if (!document.hidden) loadAll(); }, 5000);
+</script>
+</body>
+</html>

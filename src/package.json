@@ -1,0 +1,14 @@
+{
+  "private": true,
+  "type": "commonjs",
+  "scripts": {
+    "test": "node --test *.test.cjs ../tools/verify-anthropic-adapter.cjs ../tools/verify-increment-pick.cjs"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-ai": "0.82.1",
+    "linkedom": "0.18.13"
+  },
+  "dependencies": {
+    "@cfworker/json-schema": "4.1.1"
+  }
+}
